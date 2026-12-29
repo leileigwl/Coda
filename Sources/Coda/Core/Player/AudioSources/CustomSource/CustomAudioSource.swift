@@ -222,16 +222,14 @@ struct CustomAudioSource: AudioSource {
     /// serve, answers no round.
     private static func prepare(_ states: [EntryState], goal: QualityRace.Goal, store: CustomSourceStore) async {
         let scripts = Array(Set(states.map(\.entry.scriptID)))
-        let loaded: [String: Result<(LXScriptRuntime, LXScriptRuntime.Capabilities), Error>] = await withTaskGroup(
-            of: (String, Result<(LXScriptRuntime, LXScriptRuntime.Capabilities), Error>).self) { group in
-            for id in scripts {
-                group.addTask {
-                    do { return (id, .success(try await store.runtime(for: id))) } catch { return (id, .failure(error)) }
-                }
-            }
-            var loaded: [String: Result<(LXScriptRuntime, LXScriptRuntime.Capabilities), Error>] = [:]
-            for await (id, result) in group { loaded[id] = result }
-            return loaded
+        // Start all loads before awaiting any one of them. Keep each handle
+        // alive through completion even when the playback request is cancelled.
+        let loads = scripts.map { id in
+            (id, Task { try await store.runtime(for: id) })
+        }
+        var loaded: [String: Result<(LXScriptRuntime, LXScriptRuntime.Capabilities), Error>] = [:]
+        for (id, task) in loads {
+            loaded[id] = await task.result
         }
         for state in states {
             switch loaded[state.entry.scriptID] {
